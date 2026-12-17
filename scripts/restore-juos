@@ -1,0 +1,26 @@
+#!/bin/bash
+# Restore stock HOME even if adb's set-home command is ignored by the vendor.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.local/platform-tools:$PATH"
+tv=$(scripts/find-tv)
+stock=com.jamdeo.tv.vod/com.ju.main.launcher.LauncherActivity
+shell() { adb -s "$tv" shell "$@" | tr -d '\r'; }
+resolve() { shell cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME | tail -1; }
+role() { shell cmd role get-role-holders --user 0 android.app.role.HOME; }
+shell cmd package resolve-activity --brief -n "$stock" | grep -Fx "$stock"
+if [ "$(role)" != com.jamdeo.tv.vod ] || [ "$(resolve)" != "$stock" ]; then
+    shell cmd package set-home-activity --user 0 "$stock" || true
+fi
+if [ "${1:-}" = --reinstall ] || shell cmd package query-activities --components -a android.intent.action.MAIN -c android.intent.category.HOME | grep -F dev.dusk.tv; then
+    adb -s "$tv" install -r "$HOME/.config/dusktv/ordinary.apk"
+fi
+if [ "$(role)" != com.jamdeo.tv.vod ] || [ "$(resolve)" != "$stock" ]; then
+    shell cmd package set-home-activity --user 0 "$stock"
+fi
+shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME -n "$stock"
+sleep 1
+test "$(role)" = com.jamdeo.tv.vod
+test "$(resolve)" = "$stock"
+shell dumpsys window | grep mCurrentFocus | grep -F "$stock"
+echo 'JUOS is the default and foreground home.'

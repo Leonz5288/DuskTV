@@ -1,0 +1,18 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+config="$HOME/.config/dusktv"
+label=dev.dusk.tv.bridge
+agent="$HOME/Library/LaunchAgents/$label.plist"
+mkdir -p "$config" "$HOME/Library/LaunchAgents" "$HOME/.local/bin"
+install -m 755 scripts/find-tv "$HOME/.local/bin/dusktv-find"
+install -m 700 mac/bridge.py "$config/bridge.py"
+shasum -a 256 "${1:-app/build/outputs/apk/debug/app-debug.apk}" | cut -d' ' -f1 > "$config/apk.sha256"
+/usr/bin/python3 - "$agent" "$config/bridge.py" "$label" <<'PY'
+import plistlib,sys
+with open(sys.argv[1],'wb') as f:
+    plistlib.dump(dict(Label=sys.argv[3],ProgramArguments=['/usr/bin/python3',sys.argv[2]],RunAtLoad=True,KeepAlive=True,ThrottleInterval=10),f)
+PY
+domain=gui/$(id -u)
+launchctl bootout "$domain/$label" 2>/dev/null || true
+launchctl bootstrap "$domain" "$agent"

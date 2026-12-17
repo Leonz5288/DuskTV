@@ -42,13 +42,16 @@ private val sheet = Color(0xee0c202d)
 private const val ps = "ps5"
 private val defaults = listOf(ps,spotify,ifvod)
 private val builtins = mapOf(ps to R.drawable.ps, spotify to R.drawable.spotify, ifvod to R.drawable.sail,
-    "gallery" to R.drawable.gallery,"apps" to R.drawable.apps,"settings" to R.drawable.settings)
+    "proxy" to R.drawable.shield,"gallery" to R.drawable.gallery,"apps" to R.drawable.apps,"settings" to R.drawable.settings)
 private val labels = mapOf(ps to "PS5 · HDMI 4", spotify to "Spotify", ifvod to "爱壹帆",
     "gallery" to "壁纸图库","apps" to "全部应用","settings" to "设置")
 private val scenes = mapOf("coast" to "纳帕利海岸 · 夏威夷","sun" to "海岸晨光 · 夏威夷")
 private fun String?.parts() = this?.split('|')?.filter { it.isNotEmpty() }.orEmpty()
 
 class MainActivity : ComponentActivity() {
+    private var playing by mutableStateOf(false)
+    private var asHome by mutableStateOf(false)
+    private var proxyText by mutableStateOf("代理 · …")
     private var entries by mutableStateOf<List<Entry>>(emptyList())
     private var page by mutableStateOf("")
     private var selected by mutableStateOf("")
@@ -81,15 +84,34 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        playing=true
+        asHome=getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_HOME)
         touch()
         lifecycleScope.launch { entries = withContext(Dispatchers.IO) { scan() } }
     }
-    override fun onPause() { timer.removeCallbacks(dim); super.onPause() }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if(intent.hasCategory(Intent.CATEGORY_HOME)) { page=""; touch() }
+    }
+    private fun stock() {
+        startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            .setClassName("com.jamdeo.tv.vod","com.ju.main.launcher.LauncherActivity")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    override fun onPause() { playing=false; timer.removeCallbacks(dim); super.onPause() }
     private fun message(text: String) = Toast.makeText(this,text,Toast.LENGTH_SHORT).show()
     private fun change(block: (MutablePreferences) -> Unit) {
         lifecycleScope.launch { store.edit { block(it) } }
     }
     private var iconFor: String? = null
+    private val videoPick = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if(uri!=null) lifecycleScope.launch {
+            message("正在导入视频…")
+            val id=withContext(Dispatchers.IO){runCatching { importFilm(uri) }.getOrNull()}
+            if(id==null) message("无法导入，请选择 1 GB 以下的兼容视频")
+            else { change { it[wallKey]=id };page="" }
+        }
+    }
     private val pick = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val forApp = iconFor
         iconFor = null
@@ -118,8 +140,19 @@ class MainActivity : ComponentActivity() {
         runCatching {
             when (id) {
                 "gallery","apps","settings" -> page = id
+                "proxy" -> lifecycleScope.launch {
+                    message(withContext(Dispatchers.IO) { runCatching {toggleProxy()}.getOrDefault("请求未发送") })
+                    delay(3100)
+                    proxyText=withContext(Dispatchers.IO) { proxyLabel() }
+                }
                 "system" -> startActivity(Intent(Settings.ACTION_SETTINGS))
                 "access" -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                "engine" -> {
+                    val pkg="io.wallpaperengine.weclient"
+                    val intent=packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: packageManager.getLaunchIntentForPackage(pkg)
+                    if(intent!=null) startActivity(intent) else message("电视未安装 Wallpaper Engine，请扫码在 Steam 查看")
+                }
+                "video" -> videoPick.launch("video/*")
                 "import" -> pick.launch("image/*")
                 ps -> {
                     // This service requests the vendor picker. Never inject input or factory keys.
@@ -158,7 +191,7 @@ class MainActivity : ComponentActivity() {
         }
         val favorites = prefs[favKey]?.parts() ?: defaults
         val hidden = prefs[hiddenKey].parts()
-        val dock = favorites + listOf("gallery","apps","settings")
+        val dock = favorites + listOf("gallery","apps","proxy","settings")
         val track by MusicAccess.track.collectAsState()
         var whenNow by remember { mutableStateOf(LocalDateTime.now()) }
         var connected by remember { mutableStateOf(false) }
@@ -169,12 +202,21 @@ class MainActivity : ComponentActivity() {
                 delay(5000)
             }
         }
+        LaunchedEffect(playing) {
+            while(playing) {
+                proxyText=withContext(Dispatchers.IO) { proxyLabel() }
+                delay(20000)
+            }
+        }
+        BackHandler(asHome && page.isEmpty()) { touch() }
         BackHandler(page.isNotEmpty()) { page = ""; touch() }
         val alpha by animateFloatAsState(if (idle) 0f else 1f,tween(600))
         val focus = remember { FocusRequester() }
         var last by remember { mutableStateOf(ps) }
         Box(Modifier.fillMaxSize().background(sheet)) {
             bg?.let { Image(it.image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds) }
+            val film=wallId.endsWith(".mp4.jpg")
+            if (film && playing && page.isEmpty()) Film(File(filesDir,wallId.removeSuffix(".jpg")).path)
             Box(Modifier.fillMaxSize().alpha(.45f+.55f*alpha).background(Brush.verticalGradient(
                 0f to Color(0x66071725), .4f to Color.Transparent,.58f to Color.Transparent,1f to Color(0x9905141c))))
             if (page.isEmpty()) Column(Modifier.offset(53.dp,40.dp)) {
@@ -186,7 +228,7 @@ class MainActivity : ComponentActivity() {
             if (page.isEmpty()) {
                 LaunchedEffect(page,dock) { focus.requestFocus() }
                 Box(Modifier.fillMaxSize().alpha(alpha)) {
-                    Row(Modifier.offset(127.dp,363.dp).width(706.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Row(Modifier.offset(116.dp,363.dp).width(728.dp),verticalAlignment=Alignment.CenterVertically) {
                         Image(painterResource(R.drawable.pin),null,Modifier.size(15.dp))
                         Text(scenes[wallId] ?: "我的壁纸",Modifier.padding(start=5.dp).weight(1f),fontSize=12.sp,color=white)
                         if (connected) Image(painterResource(R.drawable.wifi),"网络已连接",Modifier.size(18.dp))
@@ -194,19 +236,20 @@ class MainActivity : ComponentActivity() {
                     Row(Modifier.align(Alignment.TopCenter).padding(top=407.dp),horizontalArrangement=Arrangement.spacedBy(14.dp)) {
                         val first = remember(dock) { last.takeIf { it in dock } ?: dock.first() }
                         dock.forEach { id ->
-                            key(id) { Tile(id,prefs[stringPreferencesKey("name-$id")],customIcons[id],entries.find { it.pkg==id },bg, if(id==first) Modifier.focusRequester(focus) else Modifier,
+                            key(id) { Tile(id,if(id=="proxy") proxyText else prefs[stringPreferencesKey("name-$id")],customIcons[id],entries.find { it.pkg==id },if(film)null else bg, if(id==first) Modifier.focusRequester(focus) else Modifier,
                                 { last=id },{launch(id)},if(id in favorites) ({ selected=id; page="edit" }) else null) }
                         }
                     }
                 }
             } else {
-                Panel(prefs,favorites,hidden,customIcons)
+                if(page=="gallery") Gallery(prefs,{ id -> change { it[wallKey]=id };page="" },::launch,{page=""})
+                else Panel(prefs,favorites,hidden,customIcons)
             }
         }
     }
     @Composable private fun Panel(prefs: Preferences,favorites: List<String>,hidden: List<String>,customIcons:Map<String,android.graphics.Bitmap>) {
         val request = remember(page) { FocusRequester() }
-        var query by remember(page) { mutableStateOf("") }
+
         val title = when(page) {
             "gallery" -> "壁纸图库"
             "apps" -> "全部应用"
@@ -220,13 +263,13 @@ class MainActivity : ComponentActivity() {
             page=""
         }
         when(page) {
-            "gallery" -> actions["导入本地图片"] = { launch("import") }
+
             "apps" -> actions["已隐藏 (${hidden.size})"] = { page="hidden" }
             "settings" -> {
                 actions["电视设置"] = { launch("system") }
                 actions["Spotify · 通知使用权"] = { launch("access") }
                 actions["恢复默认收藏"] = { change { it[favKey]=defaults.joinToString("|");it.remove(hiddenKey) };page="" }
-                actions["退出暮色"] = { finish() }
+                actions[if(asHome) "打开 JUOS" else "退出暮色"] = { if(asHome) stock() else finish() }
             }
             "edit" -> {
                 actions["更换图标"] = { iconFor=selected;launch("import") }
@@ -269,26 +312,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (page=="settings") Text("Spotify 小窗需要通知使用权。授权范围包括其他通知，暮色仅读取 Spotify 媒体会话。",fontSize=15.sp)
-            if (page=="gallery") {
-                OutlinedTextField(query,{query=it},singleLine=true,placeholder={Text("搜索风景或地点")})
-                val walls = remember { scenes + filesDir.list().orEmpty().filter { it.startsWith("local-") }
-                    .sortedDescending().mapIndexed { i,key -> key to "我的壁纸 ${i+1}" }.toMap() }
-                LazyVerticalGrid(GridCells.Fixed(3),Modifier.padding(top=12.dp),
-                    contentPadding=PaddingValues(10.dp),horizontalArrangement=Arrangement.spacedBy(18.dp),
-                    verticalArrangement=Arrangement.spacedBy(18.dp)) {
-                    items(walls.keys.filter { walls[it]!!.contains(query,true) },key={it}) { id ->
-                        val thumb by produceState<android.graphics.Bitmap?>(null,id) {
-                            value = withContext(Dispatchers.IO) {
-                                val options = android.graphics.BitmapFactory.Options().apply { inSampleSize=8 }
-                                if (id in scenes) assets.open("$id.jpg").use { android.graphics.BitmapFactory.decodeStream(it,null,options) }
-                                else android.graphics.BitmapFactory.decodeFile(File(filesDir,id).path,options)
-                            }
-                        }
-                        Action((if(id==(prefs[wallKey]?:"coast")) "✓  " else "")+walls[id],
-                            icon=thumb,wide=true,click={ change { it[wallKey]=id };page="" })
-                    }
-                }
-            }
             if (page=="apps" || page=="hidden") {
                 Text(if(page=="apps") "长按确认可管理应用" else "选择应用即可恢复显示",fontSize=14.sp)
                 LazyVerticalGrid(GridCells.Fixed(5),contentPadding=PaddingValues(10.dp),
@@ -305,7 +328,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun Action(label:String,modifier:Modifier=Modifier,icon:android.graphics.Bitmap?=null,
+@Composable internal fun Action(label:String,modifier:Modifier=Modifier,icon:android.graphics.Bitmap?=null,
     wide:Boolean=false, click:()->Unit,hold:(()->Unit)?=null) {
     var active by remember { mutableStateOf(false) }
     val shape=RoundedCornerShape(13.dp)
@@ -348,11 +371,17 @@ class MainActivity : ComponentActivity() {
             .combinedClickable(onClick=click,onLongClick=hold),contentAlignment=Alignment.Center) {
             val size=when(id) {ps->53;spotify,ifvod->30;else->25}
             val res=builtins[id]
-            if(custom!=null) Image(custom.asImageBitmap(),null,Modifier.size(34.dp))
+            if(id=="proxy") Image(painterResource(R.drawable.shield),null,Modifier.size(25.dp),
+                colorFilter=ColorFilter.tint(when(name) {
+                    "代理 · 通" -> Color(0xff69ffbd)
+                    "代理 · 异常" -> Color(0xffffc473)
+                    else -> white
+                }))
+            else if(custom!=null) Image(custom.asImageBitmap(),null,Modifier.size(34.dp))
             else if(res!=null) Image(painterResource(res),null,Modifier.size(size.dp))
             else app?.let { Image(it.icon.asImageBitmap(),null,Modifier.size(34.dp)) }
         }
-        Text(name ?: labels[id] ?: app?.label ?: id,Modifier.widthIn(max=106.dp).padding(top=11.dp),
+        Text(name ?: labels[id] ?: app?.label ?: id,Modifier.widthIn(max=92.dp).padding(top=11.dp),
             color=white,fontSize=13.sp,maxLines=1,fontWeight=if(active) FontWeight.Bold else FontWeight.Medium,
             overflow=TextOverflow.Ellipsis)
     }

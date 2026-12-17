@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.local/platform-tools:$PATH"
+tv=$(scripts/find-tv)
+test -f "$HOME/.config/dusktv/ordinary.apk"
+shell() { adb -s "$tv" shell "$@"; }
+trap 'scripts/restore-juos' EXIT
+adb -s "$tv" install -r "${1:?HOME apk required}"
+shell cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME | grep -B1 dev.dusk.tv
+shell cmd package set-home-activity --user 0 dev.dusk.tv/.HomeEntry
+sleep 1
+shell cmd role get-role-holders --user 0 android.app.role.HOME | grep -B1 dev.dusk.tv
+shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | grep -B1 dev.dusk.tv
+shell input keyevent KEYCODE_HOME
+sleep 4
+shell dumpsys window | grep mCurrentFocus | grep -B1 dev.dusk.tv
+if [ "${2:-}" = --keep ]; then trap - EXIT; fi
