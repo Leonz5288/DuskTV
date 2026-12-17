@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.local/platform-tools:$PATH"
+if [ "${1:-}" = build ]; then ./gradlew :app:assembleDebug; exit; fi
+tv=$(scripts/find-tv)
+case "${1:-status}" in
+status) adb -s "$tv" shell 'getprop ro.product.model; cmd role get-role-holders android.app.role.HOME'; echo "$tv";;
+install) adb -s "$tv" install -r app/build/outputs/apk/debug/app-debug.apk;;
+start) adb -s "$tv" shell am start -W -n dev.dusk.tv/.MainActivity;;
+shot) adb -s "$tv" exec-out screencap -p > "${2:?PNG path}";;
+log) adb -s "$tv" logcat -s DuskTV AndroidRuntime;;
+*) exit 2;;
+esac

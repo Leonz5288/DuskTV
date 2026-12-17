@@ -1,0 +1,31 @@
+#!/bin/bash
+# Resolve a previously authorized Hisense TV without changing network settings.
+set -u
+expected=${DUSK_SERIAL:-}
+if [ -z "$expected" ] && [ -r "$HOME/.config/dusktv/serial" ]; then
+  expected=$(cat "$HOME/.config/dusktv/serial")
+fi
+[ -n "$expected" ] || { echo '请先设置 DUSK_SERIAL 为电视的 ro.serialno' >&2; exit 1; }
+adb=${ADB:-$HOME/.local/platform-tools/adb}
+[ -x "$adb" ] || adb=adb
+check_tv() {
+  local info
+  info=$("$adb" -s "$1" shell 'getprop ro.serialno; getprop ro.hardware' 2>/dev/null | tr -d '\r')
+  if [ "$info" = "$expected"$'\nmt9952' ]; then echo "$1"; exit 0; fi
+}
+for address in $("$adb" devices | awk '$2=="device" && $1 ~ /:[0-9]+$/ {print $1}'); do
+  check_tv "$address"
+done
+for attempt in 1 2 3; do
+  services=$("$adb" mdns services)
+  for address in $(echo "$services" | awk -v id="adb-$expected" '
+    $1==id && $2=="_adb._tcp" {print $3}
+    index($1,id"-")==1 && $2=="_adb-tls-connect._tcp" {tls=$3}
+    END{if(tls)print tls}'); do
+    "$adb" connect "$address" >/dev/null 2>&1 || continue
+    check_tv "$address"
+  done
+  sleep 1
+done
+echo '未找到已授权的海信电视。请检查电视是否开机、同一局域网及无线调试。' >&2
+exit 1
