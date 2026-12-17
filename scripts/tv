@@ -2,7 +2,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/platform-tools:$PATH"
-if [ "${1:-}" = build ]; then ./gradlew :app:assembleDebug; exit; fi
+if [ "${1:-}" = build ]; then
+  if [ -z "${JAVA_HOME:-}" ] && [ -x /opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home/bin/java ]; then
+    export JAVA_HOME=/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home
+  fi
+  exec ./gradlew :app:assembleDebug
+fi
 tv=$(scripts/find-tv)
 case "${1:-status}" in
 status) adb -s "$tv" shell 'getprop ro.product.model; cmd role get-role-holders android.app.role.HOME'; echo "$tv";;

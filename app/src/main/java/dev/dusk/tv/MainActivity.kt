@@ -131,9 +131,9 @@ class MainActivity : ComponentActivity() {
             }
         }.onFailure { message(if (id==ps) "请用遥控器信号源键选择 HDMI 4" else "此入口暂不可用") }
     }
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
-        setContent { MaterialTheme(colorScheme = darkColorScheme()) { Desktop() } }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { MaterialTheme(colorScheme = darkColorScheme()) { CompositionLocalProvider(LocalContentColor provides white) { Desktop() } } }
     }
     @Composable private fun Desktop() {
         val prefs by store.data.collectAsState(initial = emptyPreferences())
@@ -177,13 +177,12 @@ class MainActivity : ComponentActivity() {
             bg?.let { Image(it.image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds) }
             Box(Modifier.fillMaxSize().alpha(.45f+.55f*alpha).background(Brush.verticalGradient(
                 0f to Color(0x66071725), .4f to Color.Transparent,.58f to Color.Transparent,1f to Color(0x9905141c))))
-            Column(Modifier.offset(53.dp,40.dp)) {
-                Text(whenNow.format(DateTimeFormatter.ofPattern("HH:mm")),fontSize=69.sp,
-                    fontWeight=FontWeight.Thin,letterSpacing=(-3).sp,color=white)
+            if (page.isEmpty()) Column(Modifier.offset(53.dp,40.dp)) {
+                Clock(whenNow.format(DateTimeFormatter.ofPattern("HH:mm",Locale.ROOT)))
                 Text(whenNow.format(DateTimeFormatter.ofPattern("M 月 d 日　EEEE",Locale.CHINA)),
                     Modifier.alpha(alpha).padding(start=3.dp),fontSize=15.sp,color=white)
             }
-            track?.let { Song(it,Modifier.align(Alignment.TopEnd).padding(52.dp)) }
+            if (page.isEmpty()) track?.let { Song(it,Modifier.align(Alignment.TopEnd).padding(52.dp)) }
             if (page.isEmpty()) {
                 LaunchedEffect(page,dock) { focus.requestFocus() }
                 Box(Modifier.fillMaxSize().alpha(alpha)) {
@@ -330,7 +329,7 @@ class MainActivity : ComponentActivity() {
     Column(horizontalAlignment=Alignment.CenterHorizontally) {
         Box(modifier.size(106.dp,68.dp).onGloballyPositioned { x=it.positionInRoot().x }
             .focusRequester(request).onFocusChanged { active=it.isFocused;if(active) focused() }
-            .onPointerEvent(PointerEventType.Enter) { request.requestFocus() }
+            .pointerInput(request) { awaitPointerEventScope { while (true) { if (awaitPointerEvent().type == PointerEventType.Enter) request.requestFocus() } } }
             .scale(scale).then(if(active) Modifier.drawBehind {
                 val d=3.dp.toPx()
                 drawRoundRect(white,androidx.compose.ui.geometry.Offset(-d,-d),

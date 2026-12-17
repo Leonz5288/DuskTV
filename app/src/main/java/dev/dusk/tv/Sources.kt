@@ -49,7 +49,16 @@ fun Context.decodeWall(id: String): Wall {
     val w = minOf(bitmap.width, bitmap.height * 16 / 9).coerceAtLeast(1)
     val h = minOf(bitmap.height, (w * 9 / 16).coerceAtLeast(1))
     val crop = Bitmap.createBitmap(bitmap,(bitmap.width-w)/2,(bitmap.height-h)/2,w,h)
-    return Wall(crop, Bitmap.createScaledBitmap(crop, 88, 50, true))
+    val small = Bitmap.createScaledBitmap(crop, 192, 108, true)
+    val smooth = Bitmap.createBitmap(192,108,Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(smooth)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    var count = 0
+    for (dy in -2..2) for (dx in -2..2) {
+        paint.alpha = 255 / (++count)
+        canvas.drawBitmap(small, dx.toFloat(), dy.toFloat(), paint)
+    }
+    return Wall(crop,smooth)
 }
 
 data class Track(val title: String, val artist: String, val cover: Bitmap?)
